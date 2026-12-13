@@ -1,0 +1,26 @@
+server:
+  port: 8080
+
+demo:
+  topic: demo-topic
+
+spring:
+  kafka:
+    bootstrap-servers: localhost:9092
+    consumer:
+      group-id: demo-group
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+
+logging:
+  level:
+    root: INFO
+    org.apache.kafka: WARN
+    kafka: WARN
+    state.change.logger: WARN
+    org.apache.zookeeper: WARN
+    org.apache.kafka.clients.consumer.internals: WARN
