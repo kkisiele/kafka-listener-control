@@ -40,7 +40,10 @@ class ListenerControlConfiguration {
         Map<String, Object> config = new HashMap<>(consumerFactory.getConfigurationProperties());
         config.put(ConsumerConfig.CLIENT_ID_CONFIG, "listener-control-" + UUID.randomUUID());
         config.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
+        config.put(ConsumerConfig.ALLOW_AUTO_CREATE_TOPICS_CONFIG, false);
+        config.put(ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed");
         config.remove(ConsumerConfig.GROUP_ID_CONFIG);
+        config.remove(ConsumerConfig.GROUP_INSTANCE_ID_CONFIG);
         return new KafkaConsumer<>(config, new StringDeserializer(), new StringDeserializer());
     }
 

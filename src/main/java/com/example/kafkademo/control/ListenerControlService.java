@@ -44,11 +44,12 @@ public class ListenerControlService {
      * must not stop the app from starting).
      */
     public void setStartupState(String listenerId, ListenerStatus status) {
-        if (!controllableListenerIds().contains(listenerId)) {
+        MessageListenerContainer container = registry.getListenerContainer(listenerId);
+        if (container == null) {
             log.warn("Skipping {} for unknown listener '{}'", status, listenerId);
             return;
         }
-        container(listenerId).setAutoStartup(status == ListenerStatus.STARTED);
+        container.setAutoStartup(status == ListenerStatus.STARTED);
         log.info("Listener '{}' will be {} at startup", listenerId, status);
     }
 
