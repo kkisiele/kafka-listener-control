@@ -78,11 +78,17 @@ public class ListenerControlConsumer implements SmartLifecycle {
     /** Replays the topic, then follows it live in its own thread. */
     @Override
     public synchronized void start() {
-        Map<String, ListenerStatus> replayed = getListenerStatuses();
-        replayed.forEach(service::setState);
+        Map<String, ListenerStatus> replayed = loadListenerStatuses();
+        replayed.forEach((listenerId, status) -> {
+            try {
+                service.setState(listenerId, status);
+            } catch (RuntimeException ex) {
+                log.error("Could not apply replayed {} for listener '{}', skipping it", status, listenerId, ex);
+            }
+        });
         log.info("Replayed control topic '{}' ({}), now following it live", topic, replayed);
         running = true;
-        thread = new Thread(this::follow, "listener-control-live");
+        thread = new Thread(this::live, "listener-control-live");
         thread.setDaemon(true);
         thread.start();
     }
@@ -141,7 +147,7 @@ public class ListenerControlConsumer implements SmartLifecycle {
         return phase;
     }
 
-    private void follow() {
+    private void live() {
         try {
             while (running) {
                 try {
@@ -188,7 +194,7 @@ public class ListenerControlConsumer implements SmartLifecycle {
      * Reads the topic from the beginning up to the end offsets noted now, as if it were already compacted:
      * the latest status per listener. Invalid messages are skipped (the parser logs them), as they are live.
      */
-    private Map<String, ListenerStatus> getListenerStatuses() {
+    private Map<String, ListenerStatus> loadListenerStatuses() {
         final Instant deadline = Instant.now().plus(STARTUP_READ_TIMEOUT);
         Map<String, ListenerStatus> states = new TreeMap<>();
         try {

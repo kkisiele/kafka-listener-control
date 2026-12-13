@@ -119,6 +119,23 @@ class ListenerControlConsumerTest {
     }
 
     @Test
+    void replayContinuesWhenApplyingOneListenerFails() throws Exception {
+        String topic = newTopic();
+        send(topic, "my-app:listener:a", "{\"status\":\"STOPPED\"}");
+        send(topic, "my-app:listener:b", "{\"status\":\"STOPPED\"}");
+        doThrow(new IllegalStateException("boom")).when(service).setState(eq("a"), any());
+
+        ListenerControlConsumer listenerControl = listenerControl(topic);
+        listenerControl.start(); // must not throw
+        try {
+            verify(service).setState("a", ListenerStatus.STOPPED);
+            verify(service).setState("b", ListenerStatus.STOPPED);
+        } finally {
+            listenerControl.stop();
+        }
+    }
+
+    @Test
     void replayAppliesOnlyTheLatestStatePerListenerWithoutStartingOrStoppingAnything() throws Exception {
         String topic = newTopic();
         send(topic, "my-app:listener:a", "{\"status\":\"STOPPED\"}");
