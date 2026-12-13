@@ -81,15 +81,10 @@ public class ControlTopicAutoStartup implements SmartLifecycle {
      * the latest status per listener. An invalid message in that range fails the startup.
      */
     private Map<String, ListenerStatus> getListenerStatuses() {
-        Instant deadline = Instant.now().plus(STARTUP_READ_TIMEOUT);
+        final Instant deadline = Instant.now().plus(STARTUP_READ_TIMEOUT);
         Map<String, ListenerStatus> states = new TreeMap<>();
         try {
-            List<PartitionInfo> partitionInfos = consumer.partitionsFor(topic, STARTUP_READ_TIMEOUT);
-            if (partitionInfos == null || partitionInfos.isEmpty()) {
-                throw new IllegalStateException("Control topic '" + topic + "' does not exist");
-            }
-            List<TopicPartition> partitions = partitionInfos.stream()
-                    .map(p -> new TopicPartition(p.topic(), p.partition())).toList();
+            List<TopicPartition> partitions = getTopicPartitions();
             consumer.assign(partitions);
             consumer.seekToBeginning(partitions);
             Map<TopicPartition, Long> endOffsets = consumer.endOffsets(partitions, STARTUP_READ_TIMEOUT);
@@ -110,6 +105,15 @@ public class ControlTopicAutoStartup implements SmartLifecycle {
             throw new IllegalStateException("Could not read control topic '" + topic + "': " + e.getMessage(), e);
         }
         return states;
+    }
+
+    private List<TopicPartition> getTopicPartitions() {
+        List<PartitionInfo> partitions = consumer.partitionsFor(topic, STARTUP_READ_TIMEOUT);
+        if (partitions == null || partitions.isEmpty()) {
+            throw new IllegalStateException("Control topic '" + topic + "' does not exist");
+        }
+        return partitions.stream()
+                .map(p -> new TopicPartition(p.topic(), p.partition())).toList();
     }
 
     private boolean reachedEnd(Map<TopicPartition, Long> endOffsets) {

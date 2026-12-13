@@ -9,6 +9,7 @@ import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.serialization.StringDeserializer;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -43,14 +44,20 @@ class ListenerControlConfiguration {
         return new KafkaConsumer<>(config, new StringDeserializer(), new StringDeserializer());
     }
 
-    /** Replays the topic at startup: just before the listener registry, which is what starts the containers. */
+    /**
+     * Replays the topic at startup: just before the listener registry, which is what starts the containers.
+     * <p>
+     * The registry is taken as an {@link ObjectProvider} on purpose: a direct parameter would make this bean depend
+     * on the registry, and Spring starts a lifecycle bean's dependencies first, whatever their phase. The registry
+     * (and so every listener) would then start before the replay, ignoring the STOPPED states.
+     */
     @Bean
     ControlTopicAutoStartup controlTopicAutoStartup(@Qualifier("controlTopicConsumer") Consumer<String, String> controlTopicConsumer,
                                             ControlMessageParser parser,
                                             ListenerControlService service,
-                                            KafkaListenerEndpointRegistry registry,
+                                            ObjectProvider<KafkaListenerEndpointRegistry> registry,
                                             @Value("${demo.listener-control.topic}") String topic) {
-        return new ControlTopicAutoStartup(controlTopicConsumer, parser, service, registry.getPhase() - 1, topic);
+        return new ControlTopicAutoStartup(controlTopicConsumer, parser, service, registry.getObject().getPhase() - 1, topic);
     }
 
     /** Follows the topic live: just after the listener registry, once the containers are running. */
@@ -58,7 +65,7 @@ class ListenerControlConfiguration {
     ControlTopicLive controlTopicLive(@Qualifier("controlTopicConsumer") Consumer<String, String> controlTopicConsumer,
                                               ControlMessageParser parser,
                                               ListenerControlService service,
-                                              KafkaListenerEndpointRegistry registry) {
-        return new ControlTopicLive(controlTopicConsumer, parser, service, registry.getPhase() + 1);
+                                              ObjectProvider<KafkaListenerEndpointRegistry> registry) {
+        return new ControlTopicLive(controlTopicConsumer, parser, service, registry.getObject().getPhase() + 1);
     }
 }
