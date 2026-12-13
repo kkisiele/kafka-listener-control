@@ -30,6 +30,7 @@ import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
@@ -41,7 +42,7 @@ import org.mockito.InOrder;
 import org.springframework.kafka.test.EmbeddedKafkaBroker;
 import org.springframework.kafka.test.EmbeddedKafkaKraftBroker;
 
-class ControlTopicAutoStartupTest {
+class ListenerControlConsumerTest {
 
     private static final AtomicInteger TOPIC_COUNTER = new AtomicInteger();
     private static EmbeddedKafkaBroker broker;
@@ -89,24 +90,31 @@ class ControlTopicAutoStartupTest {
         return consumer;
     }
 
-    private ControlTopicAutoStartup autoStartup(Consumer<String, String> consumer, String topic) {
-        return new ControlTopicAutoStartup(consumer, new ControlMessageParser("my-app"), service,
-                4_999, topic);
+    private ListenerControlConsumer listenerControl(Consumer<String, String> consumer, String topic) {
+        return new ListenerControlConsumer(consumer, new ControlMessageParser("my-app"), service, 4_999, topic);
     }
 
-    private ControlTopicAutoStartup autoStartup(String topic) {
-        return autoStartup(newConsumer(), topic);
+    private ListenerControlConsumer listenerControl(String topic) {
+        return listenerControl(newConsumer(), topic);
     }
 
-    private ControlTopicLive live(Consumer<String, String> consumer) {
-        return new ControlTopicLive(consumer, new ControlMessageParser("my-app"), service, 5_001);
+    /** A mock consumer whose replay finds an empty topic "t", so start() goes straight on to the live loop. */
+    @SuppressWarnings("unchecked")
+    private static Consumer<String, String> mockConsumerWithEmptyTopic() {
+        Consumer<String, String> consumer = mock(Consumer.class);
+        TopicPartition tp = new TopicPartition("t", 0);
+        when(consumer.partitionsFor(eq("t"), any(Duration.class)))
+                .thenReturn(List.of(new PartitionInfo("t", 0, null, null, null)));
+        when(consumer.endOffsets(any(), any(Duration.class))).thenReturn(Map.of(tp, 0L));
+        when(consumer.position(tp)).thenReturn(0L);
+        return consumer;
     }
 
     @Test
     void emptyTopicChangesNothing() {
-        ControlTopicAutoStartup autoStartup = autoStartup(newTopic());
-        autoStartup.start();
-        autoStartup.stop();
+        ListenerControlConsumer listenerControl = listenerControl(newTopic());
+        listenerControl.start();
+        listenerControl.stop();
         verifyNoInteractions(service);
     }
 
@@ -118,15 +126,15 @@ class ControlTopicAutoStartupTest {
         send(topic, "other-app:a", "{\"status\":\"STARTED\"}");
         send(topic, "my-app:a", "{\"status\":\"STARTED\"}");
 
-        ControlTopicAutoStartup autoStartup = autoStartup(topic);
-        autoStartup.start();
+        ListenerControlConsumer listenerControl = listenerControl(topic);
+        listenerControl.start();
         try {
             verify(service).setState("a", ListenerStatus.STARTED);
             verify(service).setState("b", ListenerStatus.STOPPED);
             verify(service, never()).setState("a", ListenerStatus.STOPPED);
             verifyNoMoreInteractions(service);
         } finally {
-            autoStartup.stop();
+            listenerControl.stop();
         }
     }
 
@@ -139,19 +147,19 @@ class ControlTopicAutoStartupTest {
         send(topic, "my-app:c", null);                            // tombstone: skipped
         send(topic, "foo", "{\"status\":\"STOPPED\"}");         // malformed key: skipped
 
-        ControlTopicAutoStartup autoStartup = autoStartup(topic);
-        autoStartup.start();
+        ListenerControlConsumer listenerControl = listenerControl(topic);
+        listenerControl.start();
         try {
             verify(service).setState("a", ListenerStatus.STOPPED);
             verifyNoMoreInteractions(service);
         } finally {
-            autoStartup.stop();
+            listenerControl.stop();
         }
     }
 
     @Test
     void missingTopicFailsStartup() {
-        assertThatThrownBy(() -> autoStartup("does-not-exist").start()).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> listenerControl("does-not-exist").start()).isInstanceOf(IllegalStateException.class);
     }
 
     @Test
@@ -161,10 +169,8 @@ class ControlTopicAutoStartupTest {
         doThrow(new IllegalStateException("cannot apply 'ghost'")).when(service).setState(eq("ghost"), any());
 
         Consumer<String, String> consumer = newConsumer();
-        ControlTopicAutoStartup autoStartup = autoStartup(consumer, topic);
-        ControlTopicLive live = live(consumer);
-        autoStartup.start();
-        live.start();
+        ListenerControlConsumer listenerControl = listenerControl(consumer, topic);
+        listenerControl.start();
         try {
             send(topic, "my-app:a", "{\"status\":\"STARTED\"}");
             send(topic, "other-app:a", "{\"status\":\"STOPPED\"}");   // another app: ignored
@@ -177,12 +183,11 @@ class ControlTopicAutoStartupTest {
             inOrder.verify(service, timeout(10_000)).setState("a", ListenerStatus.STOPPED);
             verify(service).setState("old", ListenerStatus.STOPPED); // once: replayed at startup, not again live
         } finally {
-            live.stop();
-            autoStartup.stop();
+            listenerControl.stop();
         }
     }
 
-    // --- ControlTopicLive robustness -------------------------------------------------------------------------
+    // --- live loop robustness -------------------------------------------------------------------------
 
     private static ConsumerRecord<String, String> record(String listener, long offset) {
         return new ConsumerRecord<>("t", 0, offset, "my-app:" + listener, "{\"status\":\"STARTED\"}");
@@ -195,27 +200,27 @@ class ControlTopicAutoStartupTest {
     @Test
     @SuppressWarnings("unchecked")
     void liveKeepsRunningAfterAnUnexpectedRuntimeException() {
-        Consumer<String, String> consumer = mock(Consumer.class);
+        Consumer<String, String> consumer = mockConsumerWithEmptyTopic();
         when(consumer.poll(any(Duration.class)))
                 .thenThrow(new IllegalStateException("boom"))
                 .thenReturn(batch(record("a", 0)))
                 .thenReturn(ConsumerRecords.empty());
-        ControlTopicLive live = new ControlTopicLive(consumer, new ControlMessageParser("my-app"), service, 5_001);
+        ListenerControlConsumer listenerControl = new ListenerControlConsumer(consumer, new ControlMessageParser("my-app"), service, 4_999, "t");
 
-        live.start();
+        listenerControl.start();
         try {
             await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
                     verify(service).setState("a", ListenerStatus.STARTED));
-            assertThat(live.isRunning()).isTrue();
+            assertThat(listenerControl.isRunning()).isTrue();
         } finally {
-            live.stop();
+            listenerControl.stop();
         }
     }
 
     @Test
     @SuppressWarnings("unchecked")
     void stopDoesNotLetAStuckLiveThreadApplyFurtherCommands() throws Exception {
-        Consumer<String, String> consumer = mock(Consumer.class);
+        Consumer<String, String> consumer = mockConsumerWithEmptyTopic();
         when(consumer.poll(any(Duration.class)))
                 .thenReturn(batch(record("a", 0), record("b", 1)))
                 .thenReturn(ConsumerRecords.empty());
@@ -226,27 +231,25 @@ class ControlTopicAutoStartupTest {
             release.await(); // like container.stop() taking long; interrupted by stop()
             return null;
         }).when(service).setState(eq("a"), any());
-        ControlTopicLive live = new ControlTopicLive(consumer, new ControlMessageParser("my-app"), service, 5_001,
+        ListenerControlConsumer listenerControl = new ListenerControlConsumer(consumer, new ControlMessageParser("my-app"), service, 4_999, "t",
                 Duration.ofMillis(200));
 
-        live.start();
+        listenerControl.start();
         assertThat(inFirstCommand.await(10, TimeUnit.SECONDS)).isTrue();
-        live.stop(); // gives up waiting after 200 ms and interrupts the thread
+        listenerControl.stop(); // gives up waiting after 200 ms and interrupts the thread
         release.countDown();
 
         Thread.sleep(300);
         verify(service, never()).setState(eq("b"), any());
-        assertThat(live.isRunning()).isFalse();
+        assertThat(listenerControl.isRunning()).isFalse();
     }
 
     @Test
     void stopThenStartAgainDoesNotFailBecauseOfALeftOverWakeup() throws Exception {
         String topic = newTopic();
         Consumer<String, String> consumer = newConsumer();
-        ControlTopicAutoStartup autoStartup = autoStartup(consumer, topic);
-        ControlTopicLive live = live(consumer);
-        autoStartup.start();
-        live.start();
+        ListenerControlConsumer listenerControl = listenerControl(consumer, topic);
+        listenerControl.start();
 
         // The live thread is inside the command handler (not in poll) when stop() calls wakeup().
         CountDownLatch inCommand = new CountDownLatch(1);
@@ -258,15 +261,15 @@ class ControlTopicAutoStartupTest {
         }).when(service).setState(eq("a"), any());
         send(topic, "my-app:a", "{\"status\":\"STARTED\"}");
         assertThat(inCommand.await(10, TimeUnit.SECONDS)).isTrue();
-        Thread stopper = new Thread(live::stop);
+        Thread stopper = new Thread(listenerControl::stop);
         stopper.start();
         Thread.sleep(200);
         release.countDown();
         stopper.join(10_000);
-        autoStartup.stop();
+        listenerControl.stop();
 
-        autoStartup.start(); // like a restart of the context: replays again with the same consumer
-        autoStartup.stop();
+        listenerControl.start(); // like a restart of the context: replays again with the same consumer
+        listenerControl.stop();
     }
 
     @Test

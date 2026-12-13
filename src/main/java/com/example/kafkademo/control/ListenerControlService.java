@@ -11,7 +11,7 @@ import org.springframework.stereotype.Service;
 
 /**
  * Starts and stops {@code @KafkaListener} containers by listener id.
- * Called by {@link ControlTopicAutoStartup} (and read by the REST controller).
+ * Called by {@link ListenerControlConsumer} (and read by the REST controller).
  */
 @Service
 public class ListenerControlService {

@@ -26,9 +26,7 @@ class ListenerControlLiveTest {
     @Autowired
     KafkaTemplate<String, String> template;
     @Autowired
-    ControlTopicAutoStartup autoStartup;
-    @Autowired
-    ControlTopicLive live;
+    ListenerControlConsumer listenerControlConsumer;
 
     @Value("${local.server.port}")
     int port;
@@ -42,13 +40,8 @@ class ListenerControlLiveTest {
     }
 
     @Test
-    void autoStartupRunsBeforeTheListenerRegistry() {
-        assertThat(autoStartup.getPhase()).isEqualTo(registry.getPhase() - 1);
-    }
-
-    @Test
-    void liveRunsAfterTheListenerRegistry() {
-        assertThat(live.getPhase()).isEqualTo(registry.getPhase() + 1);
+    void consumerReplaysBeforeTheListenerRegistryStarts() {
+        assertThat(listenerControlConsumer.getPhase()).isEqualTo(registry.getPhase() - 1);
     }
 
     @Test
