@@ -18,8 +18,8 @@ import org.springframework.context.SmartLifecycle;
 /**
  * Replays the compacted control topic at startup, before the listener registry starts any container: reads it
  * from the beginning up to its end offsets, keeps only the latest status per listener (as if the topic were
- * already compacted) and records once per listener whether it should start with the app. Startup fails if the
- * topic cannot be read within the timeout or contains an invalid message.
+ * already compacted) and records once per listener whether it should start with the app. Invalid messages are skipped.
+ * Startup fails only if the topic cannot be read within the timeout.
  * <p>
  * It leaves the shared control consumer positioned at the end offsets, so {@link ControlTopicLive} continues
  * from there. The two classes only share that consumer bean.
@@ -78,7 +78,7 @@ public class ControlTopicAutoStartup implements SmartLifecycle {
 
     /**
      * Reads the topic from the beginning up to the end offsets noted now, as if it were already compacted:
-     * the latest status per listener. An invalid message in that range fails the startup.
+     * the latest status per listener. Invalid messages are skipped (the parser logs them), as they are live.
      */
     private Map<String, ListenerStatus> getListenerStatuses() {
         final Instant deadline = Instant.now().plus(STARTUP_READ_TIMEOUT);
@@ -101,8 +101,8 @@ public class ControlTopicAutoStartup implements SmartLifecycle {
             }
             // A last batch may have gone past the end offsets: rewind so the live loop reads those records.
             endOffsets.forEach(consumer::seek);
-        } catch (KafkaException e) {
-            throw new IllegalStateException("Could not read control topic '" + topic + "': " + e.getMessage(), e);
+        } catch (KafkaException ex) {
+            throw new IllegalStateException("Could not read control topic '" + topic + "': " + ex.getMessage(), ex);
         }
         return states;
     }

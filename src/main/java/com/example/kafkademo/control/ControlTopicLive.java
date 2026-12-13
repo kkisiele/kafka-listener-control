@@ -69,7 +69,11 @@ class ControlTopicLive implements SmartLifecycle {
             return;
         }
         running = false;
-        consumer.wakeup();
+        try {
+            consumer.wakeup();
+        } catch (RuntimeException ex) {
+            log.warn("Could not wake up the control consumer", ex);
+        }
         try {
             thread.join(stopTimeout.toMillis());
             if (thread.isAlive()) {
@@ -77,7 +81,7 @@ class ControlTopicLive implements SmartLifecycle {
                 thread.interrupt();
                 thread.join(1_000);
             }
-        } catch (InterruptedException e) {
+        } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
         }
         if (thread.isAlive()) {
@@ -96,10 +100,10 @@ class ControlTopicLive implements SmartLifecycle {
     private void discardPendingWakeup() {
         try {
             consumer.poll(Duration.ZERO);
-        } catch (WakeupException e) {
+        } catch (WakeupException ex) {
             // that was the pending one
-        } catch (RuntimeException e) {
-            log.warn("Could not check the control consumer for a pending wakeup: {}", e.getMessage());
+        } catch (RuntimeException ex) {
+            log.warn("Could not check the control consumer for a pending wakeup", ex);
         }
     }
 
@@ -123,10 +127,10 @@ class ControlTopicLive implements SmartLifecycle {
                         }
                         handle(record);
                     }
-                } catch (WakeupException e) {
+                } catch (WakeupException ex) {
                     // only used by stop()
-                } catch (RuntimeException e) {
-                    log.error("Error reading the control topic, retrying", e);
+                } catch (RuntimeException ex) {
+                    log.error("Error reading the control topic, retrying", ex);
                     pause();
                 }
             }
@@ -141,19 +145,17 @@ class ControlTopicLive implements SmartLifecycle {
     private void handle(ConsumerRecord<String, String> record) {
         try {
             parser.parse(record).ifPresent(command -> service.setLiveState(command.listenerId(), command.status()));
-        } catch (InvalidControlMessageException e) {
-            log.error("Skipping invalid control message: {}", e.getMessage(), e);
-        } catch (IllegalArgumentException e) {
-            log.warn("Skipping control message (offset {}): {}", record.offset(), e.getMessage());
-        } catch (RuntimeException e) {
-            log.error("Could not apply control message (offset {}), skipping it", record.offset(), e);
+        } catch (IllegalArgumentException ex) {
+            log.warn("Skipping control message (offset {})", record.offset(), ex);
+        } catch (RuntimeException ex) {
+            log.error("Could not apply control message (offset {}), skipping it", record.offset(), ex);
         }
     }
 
     private void pause() {
         try {
             Thread.sleep(1_000);
-        } catch (InterruptedException e) {
+        } catch (InterruptedException ex) {
             running = false;
             Thread.currentThread().interrupt();
             log.info("Control topic live thread interrupted, stopping");

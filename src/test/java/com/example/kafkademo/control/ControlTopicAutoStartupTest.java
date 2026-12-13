@@ -131,11 +131,22 @@ class ControlTopicAutoStartupTest {
     }
 
     @Test
-    void invalidMessageDuringReplayFailsStartup() throws Exception {
+    void invalidMessagesDuringReplayAreSkippedLikeLiveOnes() throws Exception {
         String topic = newTopic();
-        send(topic, "my-app:a", "{\"status\":\"PAUSED\"}");
+        send(topic, "my-app:a", "{\"status\":\"STOPPED\"}");
+        send(topic, "my-app:a", "{\"status\":\"PAUSED\"}");   // skipped: the earlier valid state stays
+        send(topic, "my-app:b", "not json");                      // skipped: nothing known about b
+        send(topic, "my-app:c", null);                            // tombstone: skipped
+        send(topic, "foo", "{\"status\":\"STOPPED\"}");         // malformed key: skipped
 
-        assertThatThrownBy(() -> autoStartup(topic).start()).isInstanceOf(InvalidControlMessageException.class);
+        ControlTopicAutoStartup autoStartup = autoStartup(topic);
+        autoStartup.start();
+        try {
+            verify(service).setStartupState("a", ListenerStatus.STOPPED);
+            verifyNoMoreInteractions(service);
+        } finally {
+            autoStartup.stop();
+        }
     }
 
     @Test

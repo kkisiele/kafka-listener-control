@@ -28,8 +28,8 @@ final class ControlTopicSeed {
         try (Admin admin = Admin.create(Map.<String, Object>of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers))) {
             admin.createTopics(List.of(new NewTopic(TOPIC, 1, (short) 1).configs(Map.of("cleanup.policy", "compact"))))
                     .all().get();
-        } catch (Exception e) {
-            throw new IllegalStateException("Could not create control topic " + TOPIC, e);
+        } catch (Exception ex) {
+            throw new IllegalStateException("Could not create control topic " + TOPIC, ex);
         }
 
         try (KafkaProducer<String, String> producer = new KafkaProducer<>(
@@ -50,8 +50,8 @@ final class ControlTopicSeed {
     private static void send(KafkaProducer<String, String> producer, String listener, String status) {
         try {
             producer.send(new ProducerRecord<>(TOPIC, APP + ":" + listener, "{\"status\":\"" + status + "\"}")).get();
-        } catch (Exception e) {
-            throw new IllegalStateException("Could not publish control message for " + listener, e);
+        } catch (Exception ex) {
+            throw new IllegalStateException("Could not publish control message for " + listener, ex);
         }
     }
 }

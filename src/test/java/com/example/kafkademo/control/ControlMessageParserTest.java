@@ -1,7 +1,6 @@
 package com.example.kafkademo.control;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.Test;
@@ -40,21 +39,13 @@ class ControlMessageParserTest {
     }
 
     @Test
-    void invalidMessagesThrowWithRecordCoordinates() {
-        assertThatThrownBy(() -> parser.parse(record(null, "{\"status\":\"STARTED\"}")))
-                .isInstanceOf(InvalidControlMessageException.class);
-        assertThatThrownBy(() -> parser.parse(record("no-separator", "{\"status\":\"STARTED\"}")))
-                .isInstanceOf(InvalidControlMessageException.class);
-        assertThatThrownBy(() -> parser.parse(record("my-app:", "{\"status\":\"STARTED\"}")))
-                .isInstanceOf(InvalidControlMessageException.class);
-        assertThatThrownBy(() -> parser.parse(record("my-app:orders", null)))
-                .isInstanceOf(InvalidControlMessageException.class).hasMessageContaining("tombstone");
-        assertThatThrownBy(() -> parser.parse(record("my-app:orders", "not json")))
-                .isInstanceOf(InvalidControlMessageException.class);
-        assertThatThrownBy(() -> parser.parse(record("my-app:orders", "{\"state\":\"STARTED\"}")))
-                .isInstanceOf(InvalidControlMessageException.class);
-        assertThatThrownBy(() -> parser.parse(record("my-app:orders", "{\"status\":\"PAUSED\"}")))
-                .isInstanceOf(InvalidControlMessageException.class)
-                .hasMessageContaining("PAUSED").hasMessageContaining("offset=7");
+    void invalidMessagesAreSkipped() {
+        assertThat(parser.parse(record(null, "{\"status\":\"STARTED\"}"))).isEmpty();
+        assertThat(parser.parse(record("no-separator", "{\"status\":\"STARTED\"}"))).isEmpty();
+        assertThat(parser.parse(record("my-app:", "{\"status\":\"STARTED\"}"))).isEmpty();
+        assertThat(parser.parse(record("my-app:orders", null))).isEmpty();
+        assertThat(parser.parse(record("my-app:orders", "not json"))).isEmpty();
+        assertThat(parser.parse(record("my-app:orders", "{\"state\":\"STARTED\"}"))).isEmpty();
+        assertThat(parser.parse(record("my-app:orders", "{\"status\":\"PAUSED\"}"))).isEmpty();
     }
 }
