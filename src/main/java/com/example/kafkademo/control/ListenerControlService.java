@@ -58,8 +58,10 @@ public class ListenerControlService {
     }
 
     /** Starts or stops a listener at runtime. Idempotent. */
-    public void apply(String listenerId, ListenerStatus status) {
+    public synchronized void apply(String listenerId, ListenerStatus status) {
         MessageListenerContainer container = container(listenerId);
+        // Also remember the desired state, in case the registry has not started the containers yet.
+        container.setAutoStartup(status == ListenerStatus.STARTED);
         if (status == ListenerStatus.STARTED && !container.isRunning()) {
             container.start();
             log.info("Listener '{}' started", listenerId);

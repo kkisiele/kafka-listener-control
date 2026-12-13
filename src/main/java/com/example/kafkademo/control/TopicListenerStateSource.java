@@ -27,6 +27,7 @@ import org.springframework.stereotype.Component;
  *
  * Every instance reads the full topic itself: manual partition assignment, no consumer group, no committed offsets.
  * Fails (exception) if the topic cannot be read within the timeout or contains an invalid message for any app.
+ * The returned end offsets are where {@link ControlTopicWatcher} continues, so no message is missed in between.
  */
 @Component
 public class TopicListenerStateSource {
@@ -48,16 +49,24 @@ public class TopicListenerStateSource {
         this.timeout = timeout;
     }
 
-    public Map<String, ListenerStatus> loadStates() {
-        Instant deadline = Instant.now().plus(timeout);
+    /** Latest status per listener of this app, plus the end offsets up to which the topic was read. */
+    public record Snapshot(Map<String, ListenerStatus> states, Map<TopicPartition, Long> endOffsets) {
+    }
 
+    /** A consumer with no group and no committed offsets, so every instance sees the whole topic. */
+    Consumer<String, String> newConsumer(String clientIdPrefix) {
         Map<String, Object> config = new HashMap<>(consumerFactory.getConfigurationProperties());
-        config.put(ConsumerConfig.CLIENT_ID_CONFIG, "listener-control-startup-" + UUID.randomUUID());
+        config.put(ConsumerConfig.CLIENT_ID_CONFIG, clientIdPrefix + "-" + UUID.randomUUID());
         config.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
         config.remove(ConsumerConfig.GROUP_ID_CONFIG);
+        return new KafkaConsumer<>(config, new StringDeserializer(), new StringDeserializer());
+    }
 
+    public Snapshot load() {
+        Instant deadline = Instant.now().plus(timeout);
         Map<String, ListenerStatus> states = new HashMap<>();
-        try (Consumer<String, String> consumer = new KafkaConsumer<>(config, new StringDeserializer(), new StringDeserializer())) {
+        Map<TopicPartition, Long> endOffsets;
+        try (Consumer<String, String> consumer = newConsumer("listener-control-startup")) {
 
             List<PartitionInfo> partitionInfos = consumer.partitionsFor(topic, timeout);
             if (partitionInfos == null || partitionInfos.isEmpty()) {
@@ -67,7 +76,7 @@ public class TopicListenerStateSource {
                     .map(p -> new TopicPartition(p.topic(), p.partition())).toList();
             consumer.assign(partitions);
             consumer.seekToBeginning(partitions);
-            Map<TopicPartition, Long> endOffsets = consumer.endOffsets(partitions, timeout);
+            endOffsets = consumer.endOffsets(partitions, timeout);
 
             while (!reachedEnd(consumer, endOffsets)) {
                 if (Instant.now().isAfter(deadline)) {
@@ -76,7 +85,7 @@ public class TopicListenerStateSource {
                 for (ConsumerRecord<String, String> record : consumer.poll(Duration.ofMillis(200))) {
                     TopicPartition tp = new TopicPartition(record.topic(), record.partition());
                     if (record.offset() >= endOffsets.get(tp)) {
-                        continue; // written after we started; the live consumer will handle it
+                        continue; // written after we started; the watcher handles it
                     }
                     parser.parse(record).ifPresent(command -> states.put(command.listenerId(), command.status()));
                 }
@@ -85,7 +94,7 @@ public class TopicListenerStateSource {
             throw new IllegalStateException("Could not read control topic '" + topic + "': " + e.getMessage(), e);
         }
         log.info("Read control topic '{}': {}", topic, states);
-        return states;
+        return new Snapshot(states, endOffsets);
     }
 
     private static boolean reachedEnd(Consumer<String, String> consumer, Map<TopicPartition, Long> endOffsets) {

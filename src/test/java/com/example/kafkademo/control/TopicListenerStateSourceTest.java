@@ -62,7 +62,7 @@ class TopicListenerStateSourceTest {
 
     @Test
     void emptyTopicMeansNoStates() {
-        assertThat(source(newTopic(), Duration.ofSeconds(10)).loadStates()).isEmpty();
+        assertThat(source(newTopic(), Duration.ofSeconds(10)).load().states()).isEmpty();
     }
 
     @Test
@@ -73,7 +73,7 @@ class TopicListenerStateSourceTest {
         send(topic, "other-app:a", "{\"status\":\"STARTED\"}");
         send(topic, "my-app:a", "{\"status\":\"STARTED\"}");
 
-        assertThat(source(topic, Duration.ofSeconds(10)).loadStates())
+        assertThat(source(topic, Duration.ofSeconds(10)).load().states())
                 .containsExactlyInAnyOrderEntriesOf(Map.of("a", ListenerStatus.STARTED, "b", ListenerStatus.STOPPED));
     }
 
@@ -82,13 +82,13 @@ class TopicListenerStateSourceTest {
         String topic = newTopic();
         send(topic, "my-app:a", "{\"status\":\"PAUSED\"}");
 
-        assertThatThrownBy(() -> source(topic, Duration.ofSeconds(10)).loadStates())
+        assertThatThrownBy(() -> source(topic, Duration.ofSeconds(10)).load().states())
                 .isInstanceOf(InvalidControlMessageException.class);
     }
 
     @Test
     void missingTopicFailsTheRead() {
-        assertThatThrownBy(() -> source("does-not-exist", Duration.ofSeconds(5)).loadStates())
+        assertThatThrownBy(() -> source("does-not-exist", Duration.ofSeconds(5)).load().states())
                 .isInstanceOf(IllegalStateException.class);
     }
 }
