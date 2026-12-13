@@ -56,7 +56,7 @@ public class ControlTopicAutoStartup implements SmartLifecycle {
     @Override
     public synchronized void start() {
         Map<String, ListenerStatus> replayed = getListenerStatuses();
-        replayed.forEach(service::setStartupState);
+        replayed.forEach(service::setState);
         log.info("Replayed control topic '{}' ({}), now handing over to the live updates", topic, replayed);
         running = true;
     }

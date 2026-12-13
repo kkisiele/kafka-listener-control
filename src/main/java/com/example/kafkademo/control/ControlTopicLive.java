@@ -144,9 +144,7 @@ class ControlTopicLive implements SmartLifecycle {
 
     private void handle(ConsumerRecord<String, String> record) {
         try {
-            parser.parse(record).ifPresent(command -> service.setLiveState(command.listenerId(), command.status()));
-        } catch (IllegalArgumentException ex) {
-            log.warn("Skipping control message (offset {})", record.offset(), ex);
+            parser.parse(record).ifPresent(command -> service.setState(command.listenerId(), command.status()));
         } catch (RuntimeException ex) {
             log.error("Could not apply control message (offset {}), skipping it", record.offset(), ex);
         }

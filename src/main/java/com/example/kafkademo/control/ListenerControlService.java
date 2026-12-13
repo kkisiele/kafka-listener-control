@@ -39,31 +39,28 @@ public class ListenerControlService {
     }
 
     /**
-     * Must be called before the registry starts the containers: sets whether the listener starts with the app.
-     * Unknown listener ids are skipped with a warning (listeners may be renamed or removed; stale commands
-     * must not stop the app from starting).
+     * Sets the desired state of a listener, idempotently. Before the registry has started the containers (the
+     * startup replay) it only records whether the listener should start with the app, so nothing starts early;
+     * afterwards it also starts or stops the container right away.
+     * <p>
+     * Unknown listener ids are skipped with a warning (listeners may be renamed or removed; stale commands must
+     * not stop the app from starting).
      */
-    public void setStartupState(String listenerId, ListenerStatus status) {
+    public synchronized void setState(String listenerId, ListenerStatus status) {
         MessageListenerContainer container = registry.getListenerContainer(listenerId);
         if (container == null) {
             log.warn("Skipping {} for unknown listener '{}'", status, listenerId);
             return;
         }
         container.setAutoStartup(status == ListenerStatus.STARTED);
-        log.info("Listener '{}' will be {} at startup", listenerId, status);
-    }
-
-    /** Starts or stops a listener at runtime. Idempotent. */
-    public synchronized void setLiveState(String listenerId, ListenerStatus status) {
-        MessageListenerContainer container = container(listenerId);
-        // Also remember the desired state, in case the registry has not started the containers yet.
-        container.setAutoStartup(status == ListenerStatus.STARTED);
-        if (status == ListenerStatus.STARTED && !container.isRunning()) {
-            container.start();
-            log.info("Listener '{}' started", listenerId);
-        } else if (status == ListenerStatus.STOPPED && container.isRunning()) {
-            container.stop();
-            log.info("Listener '{}' stopped", listenerId);
+        if (registry.isRunning()) {
+            if (status == ListenerStatus.STARTED && !container.isRunning()) {
+                container.start();
+                log.info("Listener '{}' started", listenerId);
+            } else if (status == ListenerStatus.STOPPED && container.isRunning()) {
+                container.stop();
+                log.info("Listener '{}' stopped", listenerId);
+            }
         }
     }
 

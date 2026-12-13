@@ -121,9 +121,9 @@ class ControlTopicAutoStartupTest {
         ControlTopicAutoStartup autoStartup = autoStartup(topic);
         autoStartup.start();
         try {
-            verify(service).setStartupState("a", ListenerStatus.STARTED);
-            verify(service).setStartupState("b", ListenerStatus.STOPPED);
-            verify(service, never()).setStartupState("a", ListenerStatus.STOPPED);
+            verify(service).setState("a", ListenerStatus.STARTED);
+            verify(service).setState("b", ListenerStatus.STOPPED);
+            verify(service, never()).setState("a", ListenerStatus.STOPPED);
             verifyNoMoreInteractions(service);
         } finally {
             autoStartup.stop();
@@ -142,7 +142,7 @@ class ControlTopicAutoStartupTest {
         ControlTopicAutoStartup autoStartup = autoStartup(topic);
         autoStartup.start();
         try {
-            verify(service).setStartupState("a", ListenerStatus.STOPPED);
+            verify(service).setState("a", ListenerStatus.STOPPED);
             verifyNoMoreInteractions(service);
         } finally {
             autoStartup.stop();
@@ -157,8 +157,8 @@ class ControlTopicAutoStartupTest {
     @Test
     void followsLiveCommandsAndSurvivesBadMessages() throws Exception {
         String topic = newTopic();
-        send(topic, "my-app:old", "{\"status\":\"STOPPED\"}"); // replayed, never applied live
-        doThrow(new IllegalArgumentException("Unknown listener id 'ghost'")).when(service).setLiveState(eq("ghost"), any());
+        send(topic, "my-app:old", "{\"status\":\"STOPPED\"}"); // replayed once at startup
+        doThrow(new IllegalStateException("cannot apply 'ghost'")).when(service).setState(eq("ghost"), any());
 
         Consumer<String, String> consumer = newConsumer();
         ControlTopicAutoStartup autoStartup = autoStartup(consumer, topic);
@@ -169,14 +169,13 @@ class ControlTopicAutoStartupTest {
             send(topic, "my-app:a", "{\"status\":\"STARTED\"}");
             send(topic, "other-app:a", "{\"status\":\"STOPPED\"}");   // another app: ignored
             send(topic, "my-app:a", "garbage");                        // invalid: skipped
-            send(topic, "my-app:ghost", "{\"status\":\"STARTED\"}");   // unknown listener: skipped
+            send(topic, "my-app:ghost", "{\"status\":\"STARTED\"}");   // command that fails to apply: skipped
             send(topic, "my-app:a", "{\"status\":\"STOPPED\"}");
 
             InOrder inOrder = inOrder(service);
-            inOrder.verify(service, timeout(10_000)).setLiveState("a", ListenerStatus.STARTED);
-            inOrder.verify(service, timeout(10_000)).setLiveState("a", ListenerStatus.STOPPED);
-            verify(service).setStartupState("old", ListenerStatus.STOPPED);
-            verify(service, never()).setLiveState(eq("old"), any());
+            inOrder.verify(service, timeout(10_000)).setState("a", ListenerStatus.STARTED);
+            inOrder.verify(service, timeout(10_000)).setState("a", ListenerStatus.STOPPED);
+            verify(service).setState("old", ListenerStatus.STOPPED); // once: replayed at startup, not again live
         } finally {
             live.stop();
             autoStartup.stop();
@@ -206,7 +205,7 @@ class ControlTopicAutoStartupTest {
         live.start();
         try {
             await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
-                    verify(service).setLiveState("a", ListenerStatus.STARTED));
+                    verify(service).setState("a", ListenerStatus.STARTED));
             assertThat(live.isRunning()).isTrue();
         } finally {
             live.stop();
@@ -226,7 +225,7 @@ class ControlTopicAutoStartupTest {
             inFirstCommand.countDown();
             release.await(); // like container.stop() taking long; interrupted by stop()
             return null;
-        }).when(service).setLiveState(eq("a"), any());
+        }).when(service).setState(eq("a"), any());
         ControlTopicLive live = new ControlTopicLive(consumer, new ControlMessageParser("my-app"), service, 5_001,
                 Duration.ofMillis(200));
 
@@ -236,7 +235,7 @@ class ControlTopicAutoStartupTest {
         release.countDown();
 
         Thread.sleep(300);
-        verify(service, never()).setLiveState(eq("b"), any());
+        verify(service, never()).setState(eq("b"), any());
         assertThat(live.isRunning()).isFalse();
     }
 
@@ -256,7 +255,7 @@ class ControlTopicAutoStartupTest {
             inCommand.countDown();
             release.await();
             return null;
-        }).when(service).setLiveState(eq("a"), any());
+        }).when(service).setState(eq("a"), any());
         send(topic, "my-app:a", "{\"status\":\"STARTED\"}");
         assertThat(inCommand.await(10, TimeUnit.SECONDS)).isTrue();
         Thread stopper = new Thread(live::stop);
