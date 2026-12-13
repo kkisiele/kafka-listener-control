@@ -27,6 +27,8 @@ class ListenerControlLiveTest {
     KafkaTemplate<String, String> template;
     @Autowired
     ControlTopicWatcher watcher;
+    @Autowired
+    ControlTopicFollower follower;
 
     @Value("${local.server.port}")
     int port;
@@ -42,6 +44,11 @@ class ListenerControlLiveTest {
     @Test
     void watcherStartsBeforeTheListenerRegistry() {
         assertThat(watcher.getPhase()).isLessThan(registry.getPhase());
+    }
+
+    @Test
+    void followerStartsAfterTheListenerRegistry() {
+        assertThat(follower.getPhase()).isGreaterThan(registry.getPhase());
     }
 
     @Test

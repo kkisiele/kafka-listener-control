@@ -1,0 +1,42 @@
+package com.example.kafkademo.control;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
+import org.apache.kafka.clients.admin.NewTopic;
+import org.apache.kafka.clients.consumer.Consumer;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.common.serialization.StringDeserializer;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.kafka.config.TopicBuilder;
+import org.springframework.kafka.core.ConsumerFactory;
+
+/** Beans the listener control feature needs: the compacted control topic and the consumer that reads it. */
+@Configuration(proxyBeanMethods = false)
+class ListenerControlConfiguration {
+
+    /** Compacted: Kafka keeps (at least) the latest message per key, i.e. the latest status per listener. */
+    @Bean
+    @ConditionalOnProperty(name = "demo.listener-control.create-topic", havingValue = "true", matchIfMissing = true)
+    NewTopic listenerControlTopic(@Value("${demo.listener-control.topic}") String topic) {
+        return TopicBuilder.name(topic).partitions(1).replicas(1).compact().build();
+    }
+
+    /**
+     * The consumer shared by the control topic's startup replay and its live follower (used one after the other).
+     * No group and no committed offsets, so every instance of the app reads the whole topic.
+     */
+    @Bean(destroyMethod = "close")
+    Consumer<String, String> controlTopicConsumer(ConsumerFactory<String, String> consumerFactory) {
+        Map<String, Object> config = new HashMap<>(consumerFactory.getConfigurationProperties());
+        config.put(ConsumerConfig.CLIENT_ID_CONFIG, "listener-control-" + UUID.randomUUID());
+        config.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
+        config.remove(ConsumerConfig.GROUP_ID_CONFIG);
+        return new KafkaConsumer<>(config, new StringDeserializer(), new StringDeserializer());
+    }
+}
