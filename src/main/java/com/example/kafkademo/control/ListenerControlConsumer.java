@@ -155,7 +155,11 @@ public class ListenerControlConsumer implements SmartLifecycle {
                         if (!running) {
                             break; // stopping: do not start or stop listeners any more
                         }
-                        handle(record);
+                        try {
+                            parser.parse(record).ifPresent(command -> service.setState(command.listenerId(), command.status()));
+                        } catch (RuntimeException ex) {
+                            log.error("Could not apply control message (offset {}), skipping it", record.offset(), ex);
+                        }
                     }
                 } catch (WakeupException ex) {
                     // only used by stop()
@@ -169,14 +173,6 @@ public class ListenerControlConsumer implements SmartLifecycle {
             log.error("Control topic live updates died, listeners are no longer controlled", t);
         } finally {
             running = false;
-        }
-    }
-
-    private void handle(ConsumerRecord<String, String> record) {
-        try {
-            parser.parse(record).ifPresent(command -> service.setState(command.listenerId(), command.status()));
-        } catch (RuntimeException ex) {
-            log.error("Could not apply control message (offset {}), skipping it", record.offset(), ex);
         }
     }
 
