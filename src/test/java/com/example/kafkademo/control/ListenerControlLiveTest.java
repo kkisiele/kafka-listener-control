@@ -25,6 +25,8 @@ class ListenerControlLiveTest {
     KafkaListenerEndpointRegistry registry;
     @Autowired
     KafkaTemplate<String, String> template;
+    @Autowired
+    ControlTopicWatcher watcher;
 
     @Value("${local.server.port}")
     int port;
@@ -35,6 +37,11 @@ class ListenerControlLiveTest {
 
     private void command(String listener, String status) throws Exception {
         template.send("listener-control", "kafka-demo:" + listener, "{\"status\":\"" + status + "\"}").get();
+    }
+
+    @Test
+    void watcherStartsBeforeTheListenerRegistry() {
+        assertThat(watcher.getPhase()).isLessThan(registry.getPhase());
     }
 
     @Test

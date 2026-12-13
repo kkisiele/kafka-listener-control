@@ -1,5 +1,7 @@
 package com.example.kafkademo.control;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -8,9 +10,13 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.producer.KafkaProducer;
@@ -22,18 +28,22 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.test.EmbeddedKafkaBroker;
 import org.springframework.kafka.test.EmbeddedKafkaKraftBroker;
 
 class ControlTopicWatcherTest {
 
-    private static final String TOPIC = "control-watch";
+    private static final AtomicInteger TOPIC_COUNTER = new AtomicInteger();
     private static EmbeddedKafkaBroker broker;
+
+    private final ListenerControlService service = mock(ListenerControlService.class);
+    private final KafkaListenerEndpointRegistry registry = mock(KafkaListenerEndpointRegistry.class);
 
     @BeforeAll
     static void startBroker() {
-        broker = new EmbeddedKafkaKraftBroker(1, 1, TOPIC);
+        broker = new EmbeddedKafkaKraftBroker(1, 1);
         broker.afterPropertiesSet();
     }
 
@@ -42,41 +52,97 @@ class ControlTopicWatcherTest {
         broker.destroy();
     }
 
-    private void send(String key, String value) throws Exception {
+    private String newTopic() {
+        String topic = "control-" + TOPIC_COUNTER.incrementAndGet();
+        broker.addTopics(topic);
+        return topic;
+    }
+
+    private void send(String topic, String key, String value) throws Exception {
         try (KafkaProducer<String, String> producer = new KafkaProducer<>(Map.<String, Object>of(
                 ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, broker.getBrokersAsString()),
                 new StringSerializer(), new StringSerializer())) {
-            producer.send(new ProducerRecord<>(TOPIC, key, value)).get();
+            producer.send(new ProducerRecord<>(topic, key, value)).get();
+        }
+    }
+
+    private ControlTopicWatcher watcher(String topic) {
+        var consumerFactory = new DefaultKafkaConsumerFactory<String, String>(Map.of(
+                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, broker.getBrokersAsString(),
+                ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest",
+                ConsumerConfig.GROUP_ID_CONFIG, "ignored"),
+                new StringDeserializer(), new StringDeserializer());
+        return new ControlTopicWatcher(consumerFactory, new ControlMessageParser("my-app"), service,
+                registry, topic, Duration.ofSeconds(10));
+    }
+
+    @Test
+    void startsJustBeforeTheListenerRegistry() {
+        when(registry.getPhase()).thenReturn(5_000);
+        assertThat(watcher("any").getPhase()).isEqualTo(4_999);
+    }
+
+    @Test
+    void emptyTopicChangesNothing() {
+        ControlTopicWatcher watcher = watcher(newTopic());
+        watcher.start();
+        watcher.stop();
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void replayAppliesOnlyTheLatestStatePerListenerWithoutStartingOrStoppingAnything() throws Exception {
+        String topic = newTopic();
+        send(topic, "my-app:a", "{\"status\":\"STOPPED\"}");
+        send(topic, "my-app:b", "{\"status\":\"STOPPED\"}");
+        send(topic, "other-app:a", "{\"status\":\"STARTED\"}");
+        send(topic, "my-app:a", "{\"status\":\"STARTED\"}");
+
+        ControlTopicWatcher watcher = watcher(topic);
+        watcher.start();
+        try {
+            verify(service).setStartupState("a", ListenerStatus.STARTED);
+            verify(service).setStartupState("b", ListenerStatus.STOPPED);
+            verify(service, never()).setStartupState("a", ListenerStatus.STOPPED);
+            verifyNoMoreInteractions(service);
+        } finally {
+            watcher.stop();
         }
     }
 
     @Test
+    void invalidMessageDuringReplayFailsStartup() throws Exception {
+        String topic = newTopic();
+        send(topic, "my-app:a", "{\"status\":\"PAUSED\"}");
+
+        assertThatThrownBy(() -> watcher(topic).start()).isInstanceOf(InvalidControlMessageException.class);
+    }
+
+    @Test
+    void missingTopicFailsStartup() {
+        assertThatThrownBy(() -> watcher("does-not-exist").start()).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
     void followsLiveCommandsAndSurvivesBadMessages() throws Exception {
-        send("my-app:old", "{\"status\":\"STOPPED\"}"); // before the watcher starts: belongs to the startup read
+        String topic = newTopic();
+        send(topic, "my-app:old", "{\"status\":\"STOPPED\"}"); // replayed, never applied live
+        doThrow(new IllegalArgumentException("Unknown listener id 'ghost'")).when(service).setLiveState(eq("ghost"), any());
 
-        var consumerFactory = new DefaultKafkaConsumerFactory<String, String>(Map.of(
-                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, broker.getBrokersAsString(),
-                ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest"),
-                new StringDeserializer(), new StringDeserializer());
-        var parser = new ControlMessageParser("my-app");
-        var source = new TopicListenerStateSource(consumerFactory, parser, TOPIC, Duration.ofSeconds(10));
-        var snapshot = source.load();
-
-        ListenerControlService service = mock(ListenerControlService.class);
-        doThrow(new IllegalArgumentException("Unknown listener id 'ghost'")).when(service).apply(eq("ghost"), any());
-        var watcher = new ControlTopicWatcher(source, parser, service);
-        watcher.start(snapshot.endOffsets());
+        ControlTopicWatcher watcher = watcher(topic);
+        watcher.start();
         try {
-            send("my-app:a", "{\"status\":\"STARTED\"}");
-            send("other-app:a", "{\"status\":\"STOPPED\"}");   // another app: ignored
-            send("my-app:a", "garbage");                        // invalid: skipped
-            send("my-app:ghost", "{\"status\":\"STARTED\"}");   // unknown listener: skipped
-            send("my-app:a", "{\"status\":\"STOPPED\"}");
+            send(topic, "my-app:a", "{\"status\":\"STARTED\"}");
+            send(topic, "other-app:a", "{\"status\":\"STOPPED\"}");   // another app: ignored
+            send(topic, "my-app:a", "garbage");                        // invalid: skipped
+            send(topic, "my-app:ghost", "{\"status\":\"STARTED\"}");   // unknown listener: skipped
+            send(topic, "my-app:a", "{\"status\":\"STOPPED\"}");
 
             InOrder inOrder = inOrder(service);
-            inOrder.verify(service, timeout(10_000)).apply("a", ListenerStatus.STARTED);
-            inOrder.verify(service, timeout(10_000)).apply("a", ListenerStatus.STOPPED);
-            verify(service, never()).apply(eq("old"), any());
+            inOrder.verify(service, timeout(10_000)).setLiveState("a", ListenerStatus.STARTED);
+            inOrder.verify(service, timeout(10_000)).setLiveState("a", ListenerStatus.STOPPED);
+            verify(service).setStartupState("old", ListenerStatus.STOPPED);
+            verify(service, never()).setLiveState(eq("old"), any());
         } finally {
             watcher.stop();
         }

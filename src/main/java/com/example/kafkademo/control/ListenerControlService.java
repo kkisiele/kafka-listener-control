@@ -1,6 +1,5 @@
 package com.example.kafkademo.control;
 
-import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -12,7 +11,7 @@ import org.springframework.stereotype.Service;
 
 /**
  * Starts and stops {@code @KafkaListener} containers by listener id.
- * Reusable: phase 1 calls it from {@link ListenerControlLifecycle}, phase 2 from the control-topic consumer.
+ * Called by {@link ControlTopicWatcher} (and read by the REST controller).
  */
 @Service
 public class ListenerControlService {
@@ -40,25 +39,21 @@ public class ListenerControlService {
     }
 
     /**
-     * Must be called before the registry starts the containers. Overrides each container's auto-startup with
-     * the given state; listeners that are not in the map keep their configured auto-startup. Entries for
-     * listener ids that no longer exist are skipped with a warning.
+     * Must be called before the registry starts the containers: sets whether the listener starts with the app.
+     * Unknown listener ids are skipped with a warning (listeners may be renamed or removed; stale commands
+     * must not stop the app from starting).
      */
-    public void applyBeforeStart(Map<String, ListenerStatus> states) {
-        Set<String> controllable = controllableListenerIds();
-        states.forEach((id, status) -> {
-            if (!controllable.contains(id)) {
-                // Listeners may be renamed or removed; stale entries must not stop the app from starting.
-                log.warn("Skipping state {} for unknown listener '{}' (known listeners: {})", status, id, controllable);
-                return;
-            }
-            container(id).setAutoStartup(status == ListenerStatus.STARTED);
-            log.info("Listener '{}' will be {} at startup", id, status);
-        });
+    public void setStartupState(String listenerId, ListenerStatus status) {
+        if (!controllableListenerIds().contains(listenerId)) {
+            log.warn("Skipping {} for unknown listener '{}'", status, listenerId);
+            return;
+        }
+        container(listenerId).setAutoStartup(status == ListenerStatus.STARTED);
+        log.info("Listener '{}' will be {} at startup", listenerId, status);
     }
 
     /** Starts or stops a listener at runtime. Idempotent. */
-    public synchronized void apply(String listenerId, ListenerStatus status) {
+    public synchronized void setLiveState(String listenerId, ListenerStatus status) {
         MessageListenerContainer container = container(listenerId);
         // Also remember the desired state, in case the registry has not started the containers yet.
         container.setAutoStartup(status == ListenerStatus.STARTED);
