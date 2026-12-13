@@ -12,7 +12,8 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Key:   {@code app-name:listener-name}
+ * Key:   {@code app-name:listener:listener-name} (other resource types, e.g. {@code app-name:cache:cache-name},
+ *        may be added later; unknown types are ignored)
  * Value: {@code {"status":"STARTED"}} or {@code {"status":"STOPPED"}}
  * Only messages whose key starts with this app's name (spring.application.name) are applied.
  */
@@ -20,6 +21,8 @@ import tools.jackson.databind.json.JsonMapper;
 public class ControlMessageParser {
 
     private static final Logger log = LoggerFactory.getLogger(ControlMessageParser.class);
+
+    private static final String LISTENER_TYPE = "listener";
 
     private final String appName;
     private final JsonMapper jsonMapper = JsonMapper.builder().build();
@@ -40,14 +43,20 @@ public class ControlMessageParser {
         if (key == null) {
             return skip(record, "key is null, expected 'app-name:listener-name'", null);
         }
-        int separator = key.indexOf(':');
-        if (separator <= 0 || separator == key.length() - 1) {
-            return skip(record, "key must have the form 'app-name:listener-name'", null);
+        int appEnd = key.indexOf(':');
+        int typeEnd = appEnd < 0 ? -1 : key.indexOf(':', appEnd + 1);
+        if (appEnd <= 0 || typeEnd <= appEnd + 1 || typeEnd == key.length() - 1) {
+            return skip(record, "key must have the form 'app-name:type:name'", null);
         }
-        if (!key.substring(0, separator).equals(appName)) {
+        if (!key.substring(0, appEnd).equals(appName)) {
             return Optional.empty();
         }
-        String listenerId = key.substring(separator + 1);
+        String type = key.substring(appEnd + 1, typeEnd);
+        if (!LISTENER_TYPE.equals(type)) {
+            log.debug("Ignoring control message of unsupported type '{}' (key={})", type, key);
+            return Optional.empty();
+        }
+        String listenerId = key.substring(typeEnd + 1);
 
         if (record.value() == null) {
             return skip(record, "value is null (tombstones are not supported)", null);

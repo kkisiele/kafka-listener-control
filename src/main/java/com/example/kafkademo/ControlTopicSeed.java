@@ -49,7 +49,7 @@ final class ControlTopicSeed {
 
     private static void send(KafkaProducer<String, String> producer, String listener, String status) {
         try {
-            producer.send(new ProducerRecord<>(TOPIC, APP + ":" + listener, "{\"status\":\"" + status + "\"}")).get();
+            producer.send(new ProducerRecord<>(TOPIC, APP + ":listener:" + listener, "{\"status\":\"" + status + "\"}")).get();
         } catch (Exception ex) {
             throw new IllegalStateException("Could not publish control message for " + listener, ex);
         }

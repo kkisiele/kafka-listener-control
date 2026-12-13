@@ -50,7 +50,7 @@ public class ListenerControlController {
         if (!service.controllableListenerIds().contains(id)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Unknown listener id '" + id + "'");
         }
-        String key = appName + ":" + id;
+        String key = appName + ":listener:" + id;
         kafkaTemplate.send(topic, key, "{\"status\":\"" + status + "\"}").orTimeout(10, TimeUnit.SECONDS).join();
         return "published " + status + " for " + key + " to " + topic;
     }

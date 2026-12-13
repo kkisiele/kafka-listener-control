@@ -31,7 +31,7 @@ class ListenerControlStartupTest {
 
                 @Override
                 public void start() {
-                    template.send("listener-control", "kafka-demo:demo-listener-a", "{\"status\":\"STOPPED\"}").join();
+                    template.send("listener-control", "kafka-demo:listener:demo-listener-a", "{\"status\":\"STOPPED\"}").join();
                     running = true;
                 }
 

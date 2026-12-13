@@ -36,7 +36,7 @@ class ListenerControlLiveTest {
     }
 
     private void command(String listener, String status) throws Exception {
-        template.send("listener-control", "kafka-demo:" + listener, "{\"status\":\"" + status + "\"}").get();
+        template.send("listener-control", "kafka-demo:listener:" + listener, "{\"status\":\"" + status + "\"}").get();
     }
 
     @Test

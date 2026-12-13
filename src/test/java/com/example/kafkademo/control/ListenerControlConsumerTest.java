@@ -121,10 +121,10 @@ class ListenerControlConsumerTest {
     @Test
     void replayAppliesOnlyTheLatestStatePerListenerWithoutStartingOrStoppingAnything() throws Exception {
         String topic = newTopic();
-        send(topic, "my-app:a", "{\"status\":\"STOPPED\"}");
-        send(topic, "my-app:b", "{\"status\":\"STOPPED\"}");
-        send(topic, "other-app:a", "{\"status\":\"STARTED\"}");
-        send(topic, "my-app:a", "{\"status\":\"STARTED\"}");
+        send(topic, "my-app:listener:a", "{\"status\":\"STOPPED\"}");
+        send(topic, "my-app:listener:b", "{\"status\":\"STOPPED\"}");
+        send(topic, "other-app:listener:a", "{\"status\":\"STARTED\"}");
+        send(topic, "my-app:listener:a", "{\"status\":\"STARTED\"}");
 
         ListenerControlConsumer listenerControl = listenerControl(topic);
         listenerControl.start();
@@ -141,10 +141,10 @@ class ListenerControlConsumerTest {
     @Test
     void invalidMessagesDuringReplayAreSkippedLikeLiveOnes() throws Exception {
         String topic = newTopic();
-        send(topic, "my-app:a", "{\"status\":\"STOPPED\"}");
-        send(topic, "my-app:a", "{\"status\":\"PAUSED\"}");   // skipped: the earlier valid state stays
-        send(topic, "my-app:b", "not json");                      // skipped: nothing known about b
-        send(topic, "my-app:c", null);                            // tombstone: skipped
+        send(topic, "my-app:listener:a", "{\"status\":\"STOPPED\"}");
+        send(topic, "my-app:listener:a", "{\"status\":\"PAUSED\"}");   // skipped: the earlier valid state stays
+        send(topic, "my-app:listener:b", "not json");                      // skipped: nothing known about b
+        send(topic, "my-app:listener:c", null);                            // tombstone: skipped
         send(topic, "foo", "{\"status\":\"STOPPED\"}");         // malformed key: skipped
 
         ListenerControlConsumer listenerControl = listenerControl(topic);
@@ -165,18 +165,18 @@ class ListenerControlConsumerTest {
     @Test
     void followsLiveCommandsAndSurvivesBadMessages() throws Exception {
         String topic = newTopic();
-        send(topic, "my-app:old", "{\"status\":\"STOPPED\"}"); // replayed once at startup
+        send(topic, "my-app:listener:old", "{\"status\":\"STOPPED\"}"); // replayed once at startup
         doThrow(new IllegalStateException("cannot apply 'ghost'")).when(service).setState(eq("ghost"), any());
 
         Consumer<String, String> consumer = newConsumer();
         ListenerControlConsumer listenerControl = listenerControl(consumer, topic);
         listenerControl.start();
         try {
-            send(topic, "my-app:a", "{\"status\":\"STARTED\"}");
-            send(topic, "other-app:a", "{\"status\":\"STOPPED\"}");   // another app: ignored
-            send(topic, "my-app:a", "garbage");                        // invalid: skipped
-            send(topic, "my-app:ghost", "{\"status\":\"STARTED\"}");   // command that fails to apply: skipped
-            send(topic, "my-app:a", "{\"status\":\"STOPPED\"}");
+            send(topic, "my-app:listener:a", "{\"status\":\"STARTED\"}");
+            send(topic, "other-app:listener:a", "{\"status\":\"STOPPED\"}");   // another app: ignored
+            send(topic, "my-app:listener:a", "garbage");                        // invalid: skipped
+            send(topic, "my-app:listener:ghost", "{\"status\":\"STARTED\"}");   // command that fails to apply: skipped
+            send(topic, "my-app:listener:a", "{\"status\":\"STOPPED\"}");
 
             InOrder inOrder = inOrder(service);
             inOrder.verify(service, timeout(10_000)).setState("a", ListenerStatus.STARTED);
@@ -190,7 +190,7 @@ class ListenerControlConsumerTest {
     // --- live loop robustness -------------------------------------------------------------------------
 
     private static ConsumerRecord<String, String> record(String listener, long offset) {
-        return new ConsumerRecord<>("t", 0, offset, "my-app:" + listener, "{\"status\":\"STARTED\"}");
+        return new ConsumerRecord<>("t", 0, offset, "my-app:listener:" + listener, "{\"status\":\"STARTED\"}");
     }
 
     private static ConsumerRecords<String, String> batch(ConsumerRecord<String, String>... records) {
@@ -259,7 +259,7 @@ class ListenerControlConsumerTest {
             release.await();
             return null;
         }).when(service).setState(eq("a"), any());
-        send(topic, "my-app:a", "{\"status\":\"STARTED\"}");
+        send(topic, "my-app:listener:a", "{\"status\":\"STARTED\"}");
         assertThat(inCommand.await(10, TimeUnit.SECONDS)).isTrue();
         Thread stopper = new Thread(listenerControl::stop);
         stopper.start();

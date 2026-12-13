@@ -27,7 +27,7 @@ The app demonstrates controlling Kafka listener containers (start/stop) at runti
   - Its phase is `KafkaListenerEndpointRegistry.getPhase() - 1`, so the replay finishes before the listener containers start. The registry is looked up through `ObjectProvider`, because Spring starts a lifecycle bean's dependencies first regardless of phase.
   - `stop()` calls `consumer.wakeup()`, joins with a timeout (default 15s), then interrupts. Invalid messages are skipped and never kill the live loop.
 - `ListenerControlService.setState(id, status)` handles both startup and live mode. It sets `container.setAutoStartup(...)`, and it starts or stops the container only if `registry.isRunning()`. Before that point it just records state, which is why the consumer can safely call it during replay.
-- `ControlMessageParser` validates records (key = listener id, value = status). `ListenerStatus` and `ListenerCommand` are the value types.
+- `ControlMessageParser` validates control records (format below). `ListenerStatus` and `ListenerCommand` are the value types.
 - `ListenerControlController` exposes `GET /listeners` and `POST /listeners/{id}/{status}`. The POST publishes to the control topic rather than touching containers directly.
 - `ListenerControlConfiguration` wires the dedicated `controlTopicConsumer` bean, the consumer bean and the `NewTopic` (created when `demo.listener-control.create-topic=true`).
 
@@ -40,7 +40,16 @@ curl localhost:8080/listeners                                  # get status of a
 curl -X POST localhost:8080/listeners/demo-listener-b/STARTED  # change status (STARTED or STOPPED)
 ```
 
-The POST returns 202 once the command is published to the control topic. The listener changes state asynchronously, so call GET again to see it. An unknown id returns 404. The Kafka record key is `<spring.application.name>:<listenerId>` and the value is `{"status":"STARTED"}`.
+The POST returns 202 once the command is published to the control topic. The listener changes state asynchronously, so call GET again to see it. An unknown id returns 404. The Kafka record key is `<spring.application.name>:listener:<listenerId>` and the value is `{"status":"STARTED"}`.
+
+## Control record format
+
+Key: `<spring.application.name>:<type>:<name>`. Only `type = listener` is supported now, for example `kafka-demo:listener:demo-listener-a`. The type segment leaves room for other resources later, for example `<app>:cache:<cache-name>`. Names may contain colons. The value is JSON: `{"status":"STARTED"}` or `{"status":"STOPPED"}`.
+
+- Records whose key prefix is a different app name are ignored, so several apps can share one topic.
+- Records of another type (for example `cache`) are ignored (DEBUG log).
+- A null key, a key without the `app:type:name` form, a null value (tombstones are not supported), invalid JSON, a missing or non-string `status`, or an unknown status is logged at WARN and skipped.
+- The topic is compacted, so the latest record per key wins on replay.
 
 ## Tests
 
