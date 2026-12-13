@@ -1,7 +1,5 @@
 package com.example.kafkademo.control;
 
-import java.util.Map;
-
 import org.springframework.context.SmartLifecycle;
 import org.springframework.stereotype.Component;
 
@@ -12,20 +10,17 @@ import org.springframework.stereotype.Component;
 @Component
 public class ListenerControlLifecycle implements SmartLifecycle {
 
-    private final ListenerStateSource stateSource;
+    private final TopicListenerStateSource stateSource;
     private final ListenerControlService service;
     private volatile boolean running;
 
-    public ListenerControlLifecycle(ListenerStateSource stateSource, ListenerControlService service) {
+    public ListenerControlLifecycle(TopicListenerStateSource stateSource, ListenerControlService service) {
         this.stateSource = stateSource;
         this.service = service;
     }
 
     @Override
     public void start() {
-        // Hardcoded for now: demo-listener-a never starts (the state source below can still add more).
-        service.applyBeforeStart(Map.of("demo-listener-a", ListenerStatus.STOPPED));
-        service.applyBeforeStart(Map.of("demo-listener-b", ListenerStatus.STOPPED));
         service.applyBeforeStart(stateSource.loadStates());
         running = true;
     }

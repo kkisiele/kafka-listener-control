@@ -3,8 +3,14 @@ server:
 
 demo:
   topic: demo-topic
+  listener-control:
+    topic: listener-control
+    create-topic: true
+    startup-read-timeout: 30s
 
 spring:
+  application:
+    name: kafka-demo
   kafka:
     bootstrap-servers: localhost:9092
     consumer:
