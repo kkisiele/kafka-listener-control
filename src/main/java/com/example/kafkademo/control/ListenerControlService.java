@@ -52,14 +52,14 @@ public class ListenerControlService {
             log.warn("Skipping {} for unknown listener '{}'", status, listenerId);
             return;
         }
+        log.info("Setting listener '{}' to {} ({})", listenerId, status,
+                registry.isRunning() ? "listeners are running, applying now" : "listeners not started yet, applies at startup");
         container.setAutoStartup(status == ListenerStatus.STARTED);
         if (registry.isRunning()) {
             if (status == ListenerStatus.STARTED && !container.isRunning()) {
                 container.start();
-                log.info("Listener '{}' started", listenerId);
             } else if (status == ListenerStatus.STOPPED && container.isRunning()) {
                 container.stop();
-                log.info("Listener '{}' stopped", listenerId);
             }
         }
     }
