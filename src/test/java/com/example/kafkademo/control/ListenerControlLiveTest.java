@@ -26,9 +26,9 @@ class ListenerControlLiveTest {
     @Autowired
     KafkaTemplate<String, String> template;
     @Autowired
-    ControlTopicWatcher watcher;
+    ControlTopicAutoStartup autoStartup;
     @Autowired
-    ControlTopicFollower follower;
+    ControlTopicLive live;
 
     @Value("${local.server.port}")
     int port;
@@ -42,13 +42,13 @@ class ListenerControlLiveTest {
     }
 
     @Test
-    void watcherStartsBeforeTheListenerRegistry() {
-        assertThat(watcher.getPhase()).isLessThan(registry.getPhase());
+    void autoStartupRunsBeforeTheListenerRegistry() {
+        assertThat(autoStartup.getPhase()).isEqualTo(registry.getPhase() - 1);
     }
 
     @Test
-    void followerStartsAfterTheListenerRegistry() {
-        assertThat(follower.getPhase()).isGreaterThan(registry.getPhase());
+    void liveRunsAfterTheListenerRegistry() {
+        assertThat(live.getPhase()).isEqualTo(registry.getPhase() + 1);
     }
 
     @Test
@@ -65,7 +65,7 @@ class ListenerControlLiveTest {
     }
 
     @Test
-    void restEndpointPublishesCommandsThatTheWatcherApplies() {
+    void restEndpointPublishesCommandsThatTheLiveUpdatesApply() {
         RestClient http = RestClient.create("http://localhost:" + port);
 
         http.post().uri("/listeners/demo-listener-b/STOPPED").retrieve().toBodilessEntity();

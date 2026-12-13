@@ -8,24 +8,20 @@ import org.apache.kafka.common.KafkaException;
 import org.apache.kafka.common.errors.WakeupException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.SmartLifecycle;
-import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
-import org.springframework.stereotype.Component;
 
 /**
  * Applies the control topic live: every message starts or stops the listener right away. Runs in its own thread
- * and starts only after the listener registry has started the containers (phase just above the registry's); it
- * stops before them on shutdown. Continues from wherever the shared control consumer is positioned.
+ * and starts only after the listener registry has started the containers (see its phase); it stops before them
+ * on shutdown. Continues from wherever the shared control consumer is positioned.
  * <p>
  * Invalid messages are logged at ERROR and skipped, unknown listeners at WARN, so one bad message never stops it.
  * No consumer group and no committed offsets, so every instance of the app sees the whole topic. It is not a
  * {@code @KafkaListener}, so it is not in the registry and cannot be stopped through the topic itself.
  */
-@Component
-class ControlTopicFollower implements SmartLifecycle {
+class ControlTopicLive implements SmartLifecycle {
 
-    private static final Logger log = LoggerFactory.getLogger(ControlTopicFollower.class);
+    private static final Logger log = LoggerFactory.getLogger(ControlTopicLive.class);
 
     private final Consumer<String, String> consumer;
     private final ControlMessageParser parser;
@@ -35,20 +31,21 @@ class ControlTopicFollower implements SmartLifecycle {
     private Thread thread;
     private volatile boolean running;
 
-    ControlTopicFollower(@Qualifier("controlTopicConsumer") Consumer<String, String> consumer,
+    /** @param phase lifecycle phase; must be above the listener registry's, so it starts after the containers */
+    ControlTopicLive(Consumer<String, String> consumer,
                          ControlMessageParser parser,
                          ListenerControlService service,
-                         KafkaListenerEndpointRegistry registry) {
+                         int phase) {
         this.consumer = consumer;
         this.parser = parser;
         this.service = service;
-        this.phase = registry.getPhase() + 1;
+        this.phase = phase;
     }
 
     @Override
     public synchronized void start() {
         running = true;
-        thread = new Thread(this::follow, "listener-control-follower");
+        thread = new Thread(this::follow, "listener-control-live");
         thread.setDaemon(true);
         thread.start();
     }
@@ -73,7 +70,6 @@ class ControlTopicFollower implements SmartLifecycle {
         return running;
     }
 
-    /** Always just after the listener registry, which is what starts the listener containers. */
     @Override
     public int getPhase() {
         return phase;
@@ -90,7 +86,7 @@ class ControlTopicFollower implements SmartLifecycle {
                 pause();
             }
         }
-        log.info("Control topic follower stopped");
+        log.info("Control topic live updates stopped");
     }
 
     private void handle(ConsumerRecord<String, String> record) {

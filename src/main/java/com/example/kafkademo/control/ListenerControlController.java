@@ -16,7 +16,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Dev aid. POST does not touch the listeners directly: it publishes a command to the control topic,
- * and {@link ControlTopicWatcher} (in every instance of this app) applies it.
+ * and {@link ControlTopicAutoStartup} (in every instance of this app) applies it.
  */
 @RestController
 public class ListenerControlController {

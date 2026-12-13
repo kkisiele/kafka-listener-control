@@ -9,14 +9,17 @@ import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.serialization.StringDeserializer;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.core.ConsumerFactory;
 
-/** Beans the listener control feature needs: the compacted control topic and the consumer that reads it. */
+/** Wiring of the listener control feature: the compacted control topic, the consumer that reads it, and the two
+ * lifecycle beans that use that consumer (replay before the registry starts the listeners, live after). */
 @Configuration(proxyBeanMethods = false)
 class ListenerControlConfiguration {
 
@@ -28,15 +31,34 @@ class ListenerControlConfiguration {
     }
 
     /**
-     * The consumer shared by the control topic's startup replay and its live follower (used one after the other).
+     * The consumer shared by the control topic's startup replay and its live updates (used one after the other).
      * No group and no committed offsets, so every instance of the app reads the whole topic.
      */
-    @Bean(destroyMethod = "close")
+    @Bean(name = "controlTopicConsumer", destroyMethod = "close")
     Consumer<String, String> controlTopicConsumer(ConsumerFactory<String, String> consumerFactory) {
         Map<String, Object> config = new HashMap<>(consumerFactory.getConfigurationProperties());
         config.put(ConsumerConfig.CLIENT_ID_CONFIG, "listener-control-" + UUID.randomUUID());
         config.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
         config.remove(ConsumerConfig.GROUP_ID_CONFIG);
         return new KafkaConsumer<>(config, new StringDeserializer(), new StringDeserializer());
+    }
+
+    /** Replays the topic at startup: just before the listener registry, which is what starts the containers. */
+    @Bean
+    ControlTopicAutoStartup controlTopicAutoStartup(@Qualifier("controlTopicConsumer") Consumer<String, String> controlTopicConsumer,
+                                            ControlMessageParser parser,
+                                            ListenerControlService service,
+                                            KafkaListenerEndpointRegistry registry,
+                                            @Value("${demo.listener-control.topic}") String topic) {
+        return new ControlTopicAutoStartup(controlTopicConsumer, parser, service, registry.getPhase() - 1, topic);
+    }
+
+    /** Follows the topic live: just after the listener registry, once the containers are running. */
+    @Bean
+    ControlTopicLive controlTopicLive(@Qualifier("controlTopicConsumer") Consumer<String, String> controlTopicConsumer,
+                                              ControlMessageParser parser,
+                                              ListenerControlService service,
+                                              KafkaListenerEndpointRegistry registry) {
+        return new ControlTopicLive(controlTopicConsumer, parser, service, registry.getPhase() + 1);
     }
 }

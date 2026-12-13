@@ -13,11 +13,7 @@ import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.TopicPartition;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.SmartLifecycle;
-import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
-import org.springframework.stereotype.Component;
 
 /**
  * Replays the compacted control topic at startup, before the listener registry starts any container: reads it
@@ -25,41 +21,43 @@ import org.springframework.stereotype.Component;
  * already compacted) and records once per listener whether it should start with the app. Startup fails if the
  * topic cannot be read within the timeout or contains an invalid message.
  * <p>
- * It leaves the shared control consumer positioned at the end offsets, so {@link ControlTopicFollower} continues
+ * It leaves the shared control consumer positioned at the end offsets, so {@link ControlTopicLive} continues
  * from there. The two classes only share that consumer bean.
  */
-@Component
-public class ControlTopicWatcher implements SmartLifecycle {
+public class ControlTopicAutoStartup implements SmartLifecycle {
 
-    private static final Logger log = LoggerFactory.getLogger(ControlTopicWatcher.class);
+    private static final Logger log = LoggerFactory.getLogger(ControlTopicAutoStartup.class);
+
+    /** How long startup may spend reading the control topic before it fails. Raise it for very large topics. */
+    static final Duration STARTUP_READ_TIMEOUT = Duration.ofSeconds(30);
 
     private final Consumer<String, String> consumer;
     private final ControlMessageParser parser;
     private final ListenerControlService service;
     private final int phase;
     private final String topic;
-    private final Duration timeout;
 
     private volatile boolean running;
 
-    public ControlTopicWatcher(@Qualifier("controlTopicConsumer") Consumer<String, String> consumer,
+    /** @param phase lifecycle phase; must be below the listener registry's, so the replay runs before any container */
+    public ControlTopicAutoStartup(Consumer<String, String> consumer,
                                ControlMessageParser parser,
                                ListenerControlService service,
-                               KafkaListenerEndpointRegistry registry,
-                               @Value("${demo.listener-control.topic}") String topic,
-                               @Value("${demo.listener-control.startup-read-timeout}") Duration timeout) {
+                               int phase,
+                               String topic) {
         this.consumer = consumer;
         this.parser = parser;
         this.service = service;
-        this.phase = registry.getPhase() - 1;
+        this.phase = phase;
         this.topic = topic;
-        this.timeout = timeout;
     }
 
     /** Replays the topic; runs before the registry starts the listener containers. */
     @Override
     public synchronized void start() {
-        replay();
+        Map<String, ListenerStatus> replayed = getListenerStatuses();
+        replayed.forEach(service::setStartupState);
+        log.info("Replayed control topic '{}' ({}), now handing over to the live updates", topic, replayed);
         running = true;
     }
 
@@ -73,27 +71,20 @@ public class ControlTopicWatcher implements SmartLifecycle {
         return running;
     }
 
-    /** Always just before the listener registry, which is what starts the listener containers. */
     @Override
     public int getPhase() {
         return phase;
-    }
-
-    private void replay() {
-        Map<String, ListenerStatus> replayed = getReplayedListenerStatuses();
-        replayed.forEach(service::setStartupState);
-        log.info("Replayed control topic '{}' ({}), now handing over to the live follower", topic, replayed);
     }
 
     /**
      * Reads the topic from the beginning up to the end offsets noted now, as if it were already compacted:
      * the latest status per listener. An invalid message in that range fails the startup.
      */
-    private Map<String, ListenerStatus> getReplayedListenerStatuses() {
-        Instant deadline = Instant.now().plus(timeout);
+    private Map<String, ListenerStatus> getListenerStatuses() {
+        Instant deadline = Instant.now().plus(STARTUP_READ_TIMEOUT);
         Map<String, ListenerStatus> states = new TreeMap<>();
         try {
-            List<PartitionInfo> partitionInfos = consumer.partitionsFor(topic, timeout);
+            List<PartitionInfo> partitionInfos = consumer.partitionsFor(topic, STARTUP_READ_TIMEOUT);
             if (partitionInfos == null || partitionInfos.isEmpty()) {
                 throw new IllegalStateException("Control topic '" + topic + "' does not exist");
             }
@@ -101,11 +92,11 @@ public class ControlTopicWatcher implements SmartLifecycle {
                     .map(p -> new TopicPartition(p.topic(), p.partition())).toList();
             consumer.assign(partitions);
             consumer.seekToBeginning(partitions);
-            Map<TopicPartition, Long> endOffsets = consumer.endOffsets(partitions, timeout);
+            Map<TopicPartition, Long> endOffsets = consumer.endOffsets(partitions, STARTUP_READ_TIMEOUT);
 
             while (!reachedEnd(endOffsets)) {
                 if (Instant.now().isAfter(deadline)) {
-                    throw new IllegalStateException("Could not read control topic '" + topic + "' within " + timeout);
+                    throw new IllegalStateException("Could not read control topic '" + topic + "' within " + STARTUP_READ_TIMEOUT);
                 }
                 for (ConsumerRecord<String, String> record : consumer.poll(Duration.ofMillis(200))) {
                     if (record.offset() < endOffsets.get(new TopicPartition(record.topic(), record.partition()))) {
